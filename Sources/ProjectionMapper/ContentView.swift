@@ -51,7 +51,7 @@ private struct SidebarView: View {
 
                 Text(
                     model.hasExternalDisplay
-                        ? "The output window fills the selected extended display with a black background and your mapped rectangles."
+                        ? "The output window fills the selected extended display with a black background and your mapped shapes."
                         : "Connect a projector or other extended display to create the fullscreen output window."
                 )
                 .font(.callout)
@@ -62,11 +62,11 @@ private struct SidebarView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Rectangles")
+                Text("Shapes")
                     .font(.headline)
 
                 HStack {
-                    Button("Add Rect", systemImage: "plus.square.on.square") {
+                    Button("Add Shape", systemImage: "plus.square.on.square") {
                         model.addSurface()
                     }
 
@@ -121,7 +121,7 @@ private struct EditorPanelView: View {
                     Text("Editor Preview")
                         .font(.title2.weight(.semibold))
 
-                    Text("Drag rectangles directly on the canvas. Use the corner handles to resize them and the inspector to fine-tune placement.")
+                    Text("Drag inside a shape to move it. Drag mesh points to warp it. Click the outline to add a new control point.")
                         .foregroundStyle(.secondary)
                 }
 
@@ -163,33 +163,16 @@ private struct InspectorSidebarView: View {
                     TextField("Layer name", text: model.bindingForName(surfaceID: surface.id))
                         .textFieldStyle(.roundedBorder)
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Frame")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Mesh")
                             .font(.headline)
 
-                        FrameSliderRow(
-                            title: "X",
-                            value: model.bindingForFrameComponent(surfaceID: surface.id, component: .x),
-                            range: 0...Double(1 - surface.normalizedFrame.width)
-                        )
+                        Text("\(surface.normalizedPoints.count) control points")
+                            .font(.callout.weight(.medium))
 
-                        FrameSliderRow(
-                            title: "Y",
-                            value: model.bindingForFrameComponent(surfaceID: surface.id, component: .y),
-                            range: 0...Double(1 - surface.normalizedFrame.height)
-                        )
-
-                        FrameSliderRow(
-                            title: "Width",
-                            value: model.bindingForFrameComponent(surfaceID: surface.id, component: .width),
-                            range: Double(ProjectionSurface.minimumSize)...Double(1 - surface.normalizedFrame.minX)
-                        )
-
-                        FrameSliderRow(
-                            title: "Height",
-                            value: model.bindingForFrameComponent(surfaceID: surface.id, component: .height),
-                            range: Double(ProjectionSurface.minimumSize)...Double(1 - surface.normalizedFrame.minY)
-                        )
+                        Text("Click the outline to insert a new point. Drag the visible points on the canvas to warp the shape.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Divider()
@@ -218,7 +201,7 @@ private struct InspectorSidebarView: View {
                         Text("Appearance")
                             .font(.headline)
 
-                        FrameSliderRow(
+                        InspectorSliderRow(
                             title: "Opacity",
                             value: model.bindingForOpacity(surfaceID: surface.id),
                             range: 0...1
@@ -240,7 +223,7 @@ private struct InspectorSidebarView: View {
                         }
                     }
                 } else {
-                    Text("Select a rectangle to rename it, tweak its position, and assign an image mask.")
+                    Text("Select a shape to rename it, assign an image, and edit its mesh on the canvas.")
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -253,7 +236,7 @@ private struct InspectorSidebarView: View {
     }
 }
 
-private struct FrameSliderRow: View {
+private struct InspectorSliderRow: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>

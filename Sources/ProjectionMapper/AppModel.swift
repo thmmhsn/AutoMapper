@@ -5,13 +5,6 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AppModel: ObservableObject {
-    enum FrameComponent {
-        case x
-        case y
-        case width
-        case height
-    }
-
     @Published private(set) var surfaces: [ProjectionSurface] = []
     @Published var selectedSurfaceID: UUID?
     @Published private(set) var availableScreens: [ScreenDescriptor] = []
@@ -76,9 +69,16 @@ final class AppModel: ObservableObject {
     func addSurface() {
         let index = surfaces.count
         let offset = min(CGFloat(index) * 0.04, 0.32)
+        let startRect = CGRect(
+            x: 0.1 + offset,
+            y: 0.1 + offset,
+            width: ProjectionSurface.initialShapeSize,
+            height: ProjectionSurface.initialShapeSize
+        )
+
         let surface = ProjectionSurface(
-            name: "Rect \(index + 1)",
-            normalizedFrame: CGRect(x: 0.1 + offset, y: 0.1 + offset, width: 0.24, height: 0.24),
+            name: "Shape \(index + 1)",
+            normalizedFrame: startRect,
             colorIndex: index
         )
 
@@ -89,16 +89,16 @@ final class AppModel: ObservableObject {
     func duplicateSelectedSurface() {
         guard let surface = selectedSurface else { return }
 
+        let bounds = surface.normalizedBounds
+        let requestedOffset = CGSize(width: 0.03, height: 0.03)
+        let clampedOffset = CGSize(
+            width: min(max(requestedOffset.width, -bounds.minX), 1 - bounds.maxX),
+            height: min(max(requestedOffset.height, -bounds.minY), 1 - bounds.maxY)
+        )
+
         let duplicate = ProjectionSurface(
             name: "\(surface.name) Copy",
-            normalizedFrame: clampedFrame(
-                CGRect(
-                    x: surface.normalizedFrame.minX + 0.03,
-                    y: surface.normalizedFrame.minY + 0.03,
-                    width: surface.normalizedFrame.width,
-                    height: surface.normalizedFrame.height
-                )
-            ),
+            normalizedPoints: translatedPoints(surface.normalizedPoints, by: clampedOffset),
             imagePath: surface.imagePath,
             opacity: surface.opacity,
             colorIndex: surface.colorIndex + 1
@@ -148,7 +148,7 @@ final class AppModel: ObservableObject {
         guard let selectedSurfaceID else { return }
 
         let panel = NSOpenPanel()
-        panel.title = "Choose an image for the selected rectangle"
+        panel.title = "Choose an image for the selected shape"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -173,9 +173,19 @@ final class AppModel: ObservableObject {
         selectedSurfaceID = surfaceID
     }
 
-    func setFrame(for surfaceID: UUID, to frame: CGRect) {
+    func setPoints(for surfaceID: UUID, to points: [CGPoint]) {
         updateSurface(id: surfaceID) { surface in
-            surface.normalizedFrame = self.clampedFrame(frame)
+            surface.normalizedPoints = ProjectionSurface.clampedPoints(points)
+        }
+    }
+
+    func insertPoint(for surfaceID: UUID, after edgeIndex: Int, at point: CGPoint) {
+        updateSurface(id: surfaceID) { surface in
+            let insertionIndex = min(max(edgeIndex + 1, 0), surface.normalizedPoints.count)
+            surface.normalizedPoints.insert(
+                CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1)),
+                at: insertionIndex
+            )
         }
     }
 
@@ -186,7 +196,7 @@ final class AppModel: ObservableObject {
             },
             set: { [weak self] newName in
                 self?.updateSurface(id: surfaceID) { surface in
-                    surface.name = newName.isEmpty ? "Rect" : newName
+                    surface.name = newName.isEmpty ? "Shape" : newName
                 }
             }
         )
@@ -205,75 +215,18 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func bindingForFrameComponent(surfaceID: UUID, component: FrameComponent) -> Binding<Double> {
-        Binding(
-            get: { [weak self] in
-                guard let surface = self?.surfaces.first(where: { $0.id == surfaceID }) else { return 0 }
-
-                switch component {
-                case .x:
-                    return Double(surface.normalizedFrame.minX)
-                case .y:
-                    return Double(surface.normalizedFrame.minY)
-                case .width:
-                    return Double(surface.normalizedFrame.width)
-                case .height:
-                    return Double(surface.normalizedFrame.height)
-                }
-            },
-            set: { [weak self] newValue in
-                guard let self else { return }
-
-                self.updateSurface(id: surfaceID) { surface in
-                    var frame = surface.normalizedFrame
-                    let clampedValue = CGFloat(min(max(newValue, 0), 1))
-
-                    switch component {
-                    case .x:
-                        frame.origin.x = min(clampedValue, 1 - frame.width)
-                    case .y:
-                        frame.origin.y = min(clampedValue, 1 - frame.height)
-                    case .width:
-                        frame.size.width = max(ProjectionSurface.minimumSize, min(clampedValue, 1 - frame.minX))
-                    case .height:
-                        frame.size.height = max(ProjectionSurface.minimumSize, min(clampedValue, 1 - frame.minY))
-                    }
-
-                    surface.normalizedFrame = self.clampedFrame(frame)
-                }
-            }
-        )
-    }
-
     private func updateSurface(id: UUID, transform: (inout ProjectionSurface) -> Void) {
         guard let index = surfaces.firstIndex(where: { $0.id == id }) else { return }
 
         var surface = surfaces[index]
         transform(&surface)
-        surface.normalizedFrame = clampedFrame(surface.normalizedFrame)
+        surface.normalizedPoints = ProjectionSurface.clampedPoints(surface.normalizedPoints)
         surfaces[index] = surface
     }
 
-    private func clampedFrame(_ frame: CGRect) -> CGRect {
-        var width = min(max(frame.width, ProjectionSurface.minimumSize), 1)
-        var height = min(max(frame.height, ProjectionSurface.minimumSize), 1)
-        var x = frame.minX
-        var y = frame.minY
-
-        if x + width > 1 {
-            x = 1 - width
+    private func translatedPoints(_ points: [CGPoint], by offset: CGSize) -> [CGPoint] {
+        points.map { point in
+            CGPoint(x: point.x + offset.width, y: point.y + offset.height)
         }
-
-        if y + height > 1 {
-            y = 1 - height
-        }
-
-        x = min(max(x, 0), 1 - width)
-        y = min(max(y, 0), 1 - height)
-
-        width = min(width, 1 - x)
-        height = min(height, 1 - y)
-
-        return CGRect(x: x, y: y, width: width, height: height)
     }
 }
