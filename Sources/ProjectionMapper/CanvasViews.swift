@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 private enum ResizeHandle: CaseIterable {
@@ -5,6 +6,10 @@ private enum ResizeHandle: CaseIterable {
     case topTrailing
     case bottomLeading
     case bottomTrailing
+}
+
+private enum EditorCanvasCoordinateSpace {
+    static let name = "editor-canvas"
 }
 
 struct EditorCanvasView: View {
@@ -36,6 +41,7 @@ struct EditorCanvasView: View {
                 .onTapGesture {
                     model.setSelectedSurface(nil)
                 }
+                .coordinateSpace(name: EditorCanvasCoordinateSpace.name)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -73,6 +79,8 @@ private struct EditorSurfaceView: View {
     @State private var resizeStartFrame: CGRect?
     @State private var activeResizeHandle: ResizeHandle?
 
+    private let resizeHandleHitRadius: CGFloat = 22
+
     private var isSelected: Bool {
         model.selectedSurfaceID == surface.id
     }
@@ -102,11 +110,15 @@ private struct EditorSurfaceView: View {
                     .stroke(Color.white, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
 
                 ForEach(ResizeHandle.allCases, id: \.self) { handle in
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 12, height: 12)
-                        .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 1))
-                        .position(handlePosition(for: handle, in: proxy.size))
+                    ZStack {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 1))
+                    }
+                    .frame(width: resizeHandleHitRadius * 2, height: resizeHandleHitRadius * 2)
+                    .contentShape(Rectangle())
+                    .position(handlePosition(for: handle, in: proxy.size))
                         .highPriorityGesture(resizeGesture(for: handle))
                 }
             }
@@ -114,9 +126,18 @@ private struct EditorSurfaceView: View {
     }
 
     private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(EditorCanvasCoordinateSpace.name))
             .onChanged { value in
+                guard activeResizeHandle == nil else { return }
+
                 if dragStartFrame == nil {
+                    let localStartPoint = CGPoint(
+                        x: value.startLocation.x - canvasFrame.minX,
+                        y: value.startLocation.y - canvasFrame.minY
+                    )
+
+                    guard !isNearAnyResizeHandle(localStartPoint, in: canvasFrame.size) else { return }
+
                     dragStartFrame = surface.normalizedFrame
                     model.setSelectedSurface(surface.id)
                 }
@@ -138,19 +159,20 @@ private struct EditorSurfaceView: View {
     }
 
     private func resizeGesture(for handle: ResizeHandle) -> some Gesture {
-        DragGesture(minimumDistance: 0)
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(EditorCanvasCoordinateSpace.name))
             .onChanged { value in
                 if activeResizeHandle != handle || resizeStartFrame == nil {
                     activeResizeHandle = handle
                     resizeStartFrame = surface.normalizedFrame
+                    dragStartFrame = nil
                     model.setSelectedSurface(surface.id)
                 }
 
                 guard let resizeStartFrame else { return }
 
                 let delta = CGSize(
-                    width: value.translation.width / canvasSize.width,
-                    height: value.translation.height / canvasSize.height
+                    width: (value.location.x - value.startLocation.x) / canvasSize.width,
+                    height: (value.location.y - value.startLocation.y) / canvasSize.height
                 )
 
                 model.setFrame(for: surface.id, to: resizedFrame(from: resizeStartFrame, handle: handle, delta: delta))
@@ -198,6 +220,13 @@ private struct EditorSurfaceView: View {
             CGPoint(x: size.width, y: size.height)
         }
     }
+
+    private func isNearAnyResizeHandle(_ point: CGPoint, in size: CGSize) -> Bool {
+        ResizeHandle.allCases.contains { handle in
+            let handlePosition = handlePosition(for: handle, in: size)
+            return hypot(point.x - handlePosition.x, point.y - handlePosition.y) <= resizeHandleHitRadius
+        }
+    }
 }
 
 private struct SurfaceContentView: View {
@@ -210,53 +239,92 @@ private struct SurfaceContentView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if let resolvedImage {
-                Image(nsImage: resolvedImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                LinearGradient(
-                    colors: [
-                        surface.displayColor.opacity(0.85),
-                        surface.displayColor.opacity(0.45),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                if let resolvedImage {
+                    MaskedSurfaceImageView(image: resolvedImage)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                } else {
+                    LinearGradient(
+                        colors: [
+                            surface.displayColor.opacity(0.85),
+                            surface.displayColor.opacity(0.45),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    if showsLabel {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(surface.name)
+                                .font(.headline)
+                                .foregroundStyle(Color.white)
+
+                            Text(surface.imagePath == nil ? "Import an image to clip it inside this rect." : "Image file could not be loaded.")
+                                .font(.caption)
+                                .foregroundStyle(Color.white.opacity(0.82))
+                        }
+                        .padding(12)
+                    }
+                }
 
                 if showsLabel {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(surface.name)
-                            .font(.headline)
-                            .foregroundStyle(Color.white)
+                    HStack {
+                        Spacer()
 
-                        Text(surface.imagePath == nil ? "Import an image to clip it inside this rect." : "Image file could not be loaded.")
-                            .font(.caption)
-                            .foregroundStyle(Color.white.opacity(0.82))
+                        Text(surface.imageFilename ?? "No Image")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.58), in: Capsule())
+                            .foregroundStyle(.white)
                     }
                     .padding(12)
                 }
             }
-
-            if showsLabel {
-                HStack {
-                    Spacer()
-
-                    Text(surface.imageFilename ?? "No Image")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.58), in: Capsule())
-                        .foregroundStyle(.white)
-                }
-                .padding(12)
-            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(Rectangle())
+    }
+}
+
+private struct MaskedSurfaceImageView: NSViewRepresentable {
+    let image: NSImage
+
+    func makeNSView(context: Context) -> MaskedSurfaceImageNSView {
+        MaskedSurfaceImageNSView()
+    }
+
+    func updateNSView(_ nsView: MaskedSurfaceImageNSView, context: Context) {
+        nsView.update(image: image)
+    }
+}
+
+private final class MaskedSurfaceImageNSView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        layer?.masksToBounds = true
+        layer?.contentsGravity = .resizeAspectFill
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.frame = bounds
+    }
+
+    func update(image: NSImage) {
+        layer?.contents = image
+        layer?.masksToBounds = true
+        layer?.contentsGravity = .resizeAspectFill
+        layer?.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     }
 }
 
